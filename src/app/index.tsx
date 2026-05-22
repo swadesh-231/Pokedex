@@ -1,98 +1,157 @@
-import * as Device from 'expo-device';
-import { Platform, StyleSheet } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Image,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 
-import { AnimatedIcon } from '@/components/animated-icon';
-import { HintRow } from '@/components/hint-row';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import { WebBadge } from '@/components/web-badge';
-import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+type Pokemon = {
+  name: string;
+  url: string;
+};
 
-function getDevMenuHint() {
-  if (Platform.OS === 'web') {
-    return <ThemedText type="small">use browser devtools</ThemedText>;
-  }
-  if (Device.isDevice) {
-    return (
-      <ThemedText type="small">
-        shake device or press <ThemedText type="code">m</ThemedText> in terminal
-      </ThemedText>
-    );
-  }
-  const shortcut = Platform.OS === 'android' ? 'cmd+m (or ctrl+m)' : 'cmd+d';
+type PokemonListResponse = {
+  results: Pokemon[];
+  next: string | null;
+};
+
+const PAGE_SIZE = 10;
+const FIRST_PAGE_URL = `https://pokeapi.co/api/v2/pokemon?limit=${PAGE_SIZE}`;
+const END_REACHED_OFFSET = 200;
+
+const getPokemonId = (url: string) => {
+  const match = url.match(/\/pokemon\/(\d+)\/?$/);
+  return match ? match[1] : "0";
+};
+
+const getSpriteUrl = (id: string) =>
+  `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+
+function usePokemonList() {
+  const [items, setItems] = useState<Pokemon[]>([]);
+  const [nextUrl, setNextUrl] = useState<string | null>(FIRST_PAGE_URL);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const loadMore = useCallback(async () => {
+    if (!nextUrl || loadingMore) return;
+    const isFirstPage = items.length === 0;
+    isFirstPage ? setLoading(true) : setLoadingMore(true);
+    try {
+      const response = await fetch(nextUrl);
+      const result: PokemonListResponse = await response.json();
+      setItems((prev) => [...prev, ...result.results]);
+      setNextUrl(result.next);
+    } catch (error) {
+      console.log(error);
+    } finally {
+      isFirstPage ? setLoading(false) : setLoadingMore(false);
+    }
+  }, [nextUrl, loadingMore, items.length]);
+
+  useEffect(() => {
+    loadMore();
+  }, []);
+
+  return { items, loading, loadingMore, loadMore, hasMore: nextUrl !== null };
+}
+
+function PokemonCard({ pokemon }: { pokemon: Pokemon }) {
+  const spriteUrl = getSpriteUrl(getPokemonId(pokemon.url));
   return (
-    <ThemedText type="small">
-      press <ThemedText type="code">{shortcut}</ThemedText>
-    </ThemedText>
+    <View style={styles.card}>
+      <Image source={{ uri: spriteUrl }} style={styles.image} />
+      <Text style={styles.name}>{pokemon.name.toUpperCase()}</Text>
+    </View>
   );
 }
 
-export default function HomeScreen() {
+export default function Index() {
+  const { items, loading, loadingMore, loadMore, hasMore } = usePokemonList();
+
+  const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
+    const distanceFromBottom =
+      contentSize.height - (layoutMeasurement.height + contentOffset.y);
+    if (distanceFromBottom < END_REACHED_OFFSET) {
+      loadMore();
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.loader}>
+        <ActivityIndicator size="large" />
+      </View>
+    );
+  }
+
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ThemedView style={styles.heroSection}>
-          <AnimatedIcon />
-          <ThemedText type="title" style={styles.title}>
-            Welcome to&nbsp;Expo
-          </ThemedText>
-        </ThemedView>
-
-        <ThemedText type="code" style={styles.code}>
-          get started
-        </ThemedText>
-
-        <ThemedView type="backgroundElement" style={styles.stepContainer}>
-          <HintRow
-            title="Try editing"
-            hint={<ThemedText type="code">src/app/index.tsx</ThemedText>}
-          />
-          <HintRow title="Dev tools" hint={getDevMenuHint()} />
-          <HintRow
-            title="Fresh start"
-            hint={<ThemedText type="code">npm run reset-project</ThemedText>}
-          />
-        </ThemedView>
-
-        {Platform.OS === 'web' && <WebBadge />}
-      </SafeAreaView>
-    </ThemedView>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      onScroll={handleScroll}
+      scrollEventThrottle={16}
+    >
+      {items.map((pokemon) => (
+        <PokemonCard key={pokemon.name} pokemon={pokemon} />
+      ))}
+      {loadingMore && (
+        <View style={styles.footer}>
+          <ActivityIndicator size="small" />
+        </View>
+      )}
+      {!hasMore && items.length > 0 && (
+        <Text style={styles.endText}>You&apos;ve caught them all!</Text>
+      )}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    justifyContent: 'center',
-    flexDirection: 'row',
+    backgroundColor: "#fff",
   },
-  safeArea: {
+  content: {
+    paddingTop: 50,
+    paddingBottom: 24,
+  },
+  loader: {
     flex: 1,
-    paddingHorizontal: Spacing.four,
-    alignItems: 'center',
-    gap: Spacing.three,
-    paddingBottom: BottomTabInset + Spacing.three,
-    maxWidth: MaxContentWidth,
+    justifyContent: "center",
+    alignItems: "center",
   },
-  heroSection: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    paddingHorizontal: Spacing.four,
-    gap: Spacing.four,
+  footer: {
+    paddingVertical: 16,
+    alignItems: "center",
   },
-  title: {
-    textAlign: 'center',
+  endText: {
+    textAlign: "center",
+    paddingVertical: 16,
+    color: "#666",
   },
-  code: {
-    textTransform: 'uppercase',
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 16,
+    marginHorizontal: 16,
+    marginBottom: 12,
+    borderRadius: 12,
+    backgroundColor: "#f2f2f2",
   },
-  stepContainer: {
-    gap: Spacing.three,
-    alignSelf: 'stretch',
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.four,
-    borderRadius: Spacing.four,
+  image: {
+    width: 70,
+    height: 70,
+    marginRight: 16,
+  },
+  name: {
+    fontSize: 18,
+    fontWeight: "bold",
   },
 });
